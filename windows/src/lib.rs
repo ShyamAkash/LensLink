@@ -19,6 +19,7 @@ use windows::{
 mod attributes;
 #[allow(dead_code)]
 mod bridge;
+mod directshow;
 use bridge::*;
 
 const CLASS: GUID = GUID::from_u128(0x9444f632_0a5d_46c5_b901_c06d469a1e21);
@@ -33,7 +34,9 @@ fn store() -> Result<IMFAttributes> {
 }
 
 #[implement(IClassFactory)]
-struct Factory;
+struct Factory {
+    directshow: bool,
+}
 impl IClassFactory_Impl for Factory_Impl {
     fn CreateInstance(
         &self,
@@ -46,6 +49,9 @@ impl IClassFactory_Impl for Factory_Impl {
         }
         if out.is_null() || iid.is_null() {
             return Err(E_POINTER.into());
+        }
+        if self.directshow {
+            return unsafe { directshow::create().query(iid, out).ok() };
         }
         let activation: IMFActivate = Activation {
             attrs: store()?,
@@ -68,10 +74,13 @@ pub unsafe extern "system" fn DllGetClassObject(
         return E_POINTER;
     }
     *out = std::ptr::null_mut();
-    if *class != CLASS {
+    if *class != CLASS && *class != directshow::CLASS {
         return CLASS_E_CLASSNOTAVAILABLE;
     }
-    let factory: IClassFactory = Factory.into();
+    let factory: IClassFactory = Factory {
+        directshow: *class == directshow::CLASS,
+    }
+    .into();
     factory.query(iid, out)
 }
 #[no_mangle]

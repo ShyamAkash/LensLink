@@ -11,11 +11,7 @@ use std::{
 use windows::{
     core::*,
     Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        Media::MediaFoundation::*,
-        System::{Com::*, LibraryLoader::*},
-        UI::WindowsAndMessaging::*,
+        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::*, UI::WindowsAndMessaging::*,
     },
 };
 
@@ -26,31 +22,6 @@ const CONNECT: i32 = 102;
 const CONTROL: i32 = 103;
 const INFO: i32 = 104;
 const TEST: i32 = 105;
-
-fn register(remove: bool) -> Result<()> {
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
-        let result = (|| {
-            let camera = MFCreateVirtualCamera(
-                MFVirtualCameraType_SoftwareCameraSource,
-                MFVirtualCameraLifetime_System,
-                MFVirtualCameraAccess_AllUsers,
-                w!("LensLink"),
-                w!("{9444F632-0A5D-46C5-B901-C06D469A1E21}"),
-                None,
-            )?;
-            if remove {
-                camera.Remove()
-            } else {
-                camera.Start(None)
-            }
-        })();
-        let _ = MFShutdown();
-        CoUninitialize();
-        result
-    }
-}
 
 fn status(id: usize, text: &str) {
     let mut current = STATUS.lock().unwrap();
@@ -309,19 +280,21 @@ unsafe fn show() -> Result<()> {
 }
 
 pub fn run() {
-    let result = match std::env::args().nth(1).as_deref() {
-        Some("--install") => register(false),
-        Some("--remove") => register(true),
-        _ => unsafe { show() },
+    let mut args = std::env::args().skip(1);
+    let action = args.next();
+    let quiet = args.any(|arg| arg == "--quiet");
+    let result = match action.as_deref() {
+        Some(
+            command @ ("--install" | "--remove" | "--check-source" | "--install-dshow"
+            | "--remove-dshow"),
+        ) => crate::registration::run(command),
+        _ => unsafe { show() }.map_err(|error| format!("LensLink could not start.\n{error}")),
     };
-    if let Err(error) = result {
-        unsafe {
-            MessageBoxW(
-                None,
-                &HSTRING::from(format!("LensLink could not start.\n{error}")),
-                w!("LensLink"),
-                MB_ICONERROR,
-            );
+    if let Err(message) = result {
+        if !quiet {
+            unsafe {
+                MessageBoxW(None, &HSTRING::from(message), w!("LensLink"), MB_ICONERROR);
+            }
         }
         std::process::exit(1);
     }

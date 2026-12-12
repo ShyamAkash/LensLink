@@ -3,6 +3,8 @@
 mod bridge;
 #[cfg(windows)]
 mod desktop;
+#[cfg(windows)]
+mod registration;
 mod video;
 
 #[cfg(windows)]

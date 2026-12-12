@@ -24,13 +24,13 @@ Sharing uses unencrypted local HTTP without a password. Any device that can reac
 
 The phone requests a capture size near 1280 by 720. A shared JPEG encoder rotates the image and crops the selected aspect before publishing it. Portrait orientation inverts the wide ratios. Windows fits the picture inside a 1280 by 720 NV12 frame and targets 30 frames per second. It repeats the current image if needed and goes black after about 1.5 seconds without a fresh frame. Actual speed depends on camera hardware, encoding time and Wi-Fi. This version sends video only.
 
-The Windows installer registers one system-wide Media Foundation camera. Use one receiver at a time on a PC. Interactive users of the same PC share the frame channel. The setup program installs a Start menu shortcut and an uninstaller in Windows Settings.
+The installer first attempts to register a system-wide Media Foundation camera. If Windows rejects registration, setup tries a 64-bit DirectShow capture filter. In compatibility mode, choose LensLink in a DirectShow application such as OBS. Some browsers and Windows Camera may omit the compatibility device. The installer records both attempts in `C:\Program Files\LensLink\LensLink-Setup.log`. Use one receiver at a time on a PC. Interactive users of the same PC share the frame channel. The setup program installs a Start menu shortcut and an uninstaller in Windows Settings.
 
 ## Quick checks
 
-- In the Windows app click Test camera, then select LensLink in Windows Camera. Look for a moving white bar. Stop the pattern before connecting to the phone. This checks the Windows output independently of Wi-Fi.
+- In the Windows app click Test camera, then select LensLink in OBS under Video Capture Device. Look for a moving white bar. Stop the pattern before connecting to the phone. This checks the Windows output independently of Wi-Fi.
 - If the pattern works but the phone preview fails, check the displayed Wi-Fi address and try opening it directly in a browser. Reconnect using the new address after a network change.
-- If the camera is missing, check the Windows 11 version, camera permissions and the installer result. Restart the calling app after installing. Apps that filter virtual cameras may omit it.
+- If version 0.1.0 failed with 0x80004003, close its setup window and run 0.1.1 directly. A completed installation must be uninstalled before reinstalling. If the camera is missing, check the Windows 11 version and the setup log. Restart the calling app after installing. Apps that filter virtual cameras may omit it.
 - To remove LensLink, close the receiver and camera clients and uninstall from Windows Settings. Restart if prompted to release the camera DLL.
 
 ## HTTP API
@@ -95,4 +95,4 @@ makensis setup.nsi
 
 The build produces the receiver, camera DLL and the installer. The supplied binaries were cross-compiled with Rust 1.89 for x86_64-pc-windows-gnu and packaged with NSIS 3.11. For cross-builds pass the target output directory to makensis with -DBIN=target/x86_64-pc-windows-gnu/release.
 
-The Rust tests cover framing limits, address parsing and padding. The non-Windows command line build takes an IPv4 address and decodes 20 preview frames for a transport check. The browser and decoder were exercised against the Java server with simulated frames. Live phone capture, Windows installation, camera enumeration and performance need device testing.
+The Rust tests cover framing limits, address parsing and padding. The non-Windows command line build takes an IPv4 address and decodes 20 preview frames for a transport check. The browser and decoder were exercised against the Java server with simulated frames. On a Windows Server 2025 runner, setup fell back to DirectShow and FFmpeg captured the moving test pattern. Physical phone capture, Windows 11 Media Foundation registration and end-to-end performance still need device testing.

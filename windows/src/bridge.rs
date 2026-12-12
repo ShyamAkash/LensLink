@@ -18,26 +18,49 @@ pub const SIZE: usize = WIDTH * HEIGHT * 3 / 2;
 #[cfg(windows)]
 const NAME: PCWSTR = w!("Global\\LensLink-9444F632-0A5D-46C5-B901-C06D469A1E21");
 #[cfg(windows)]
+const LOCAL: PCWSTR = w!("Local\\LensLink-4235BE95-15CA-43BC-9316-1A956DA56F7E");
+#[cfg(windows)]
 const LENGTH: usize = 2 * SIZE + 16;
 
 #[cfg(windows)]
-pub struct Channel(MEMORY_MAPPED_VIEW_ADDRESS);
+pub struct Channel {
+    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    // Other processes must be able to find the mapping by name for the
+    // entire lifetime of the stream, even before the first producer opens it.
+    handle: HANDLE,
+}
 #[cfg(windows)]
 impl Channel {
     fn map(handle: HANDLE) -> Result<Self> {
         unsafe {
             let view = MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, LENGTH);
-            let result = if view.Value.is_null() {
-                Err(Error::from_win32())
-            } else {
-                Ok(Self(view))
-            };
-            let _ = CloseHandle(handle);
-            result
+            if view.Value.is_null() {
+                let error = Error::from_win32();
+                let _ = CloseHandle(handle);
+                return Err(error);
+            }
+            Ok(Self { view, handle })
         }
     }
     pub fn producer() -> Result<Self> {
-        unsafe { Self::map(OpenFileMappingW(FILE_MAP_WRITE.0, false, NAME)?) }
+        unsafe {
+            Self::map(
+                OpenFileMappingW(FILE_MAP_WRITE.0, false, LOCAL)
+                    .or_else(|_| OpenFileMappingW(FILE_MAP_WRITE.0, false, NAME))?,
+            )
+        }
+    }
+    pub fn local() -> Result<Self> {
+        unsafe {
+            Self::map(CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                LENGTH as u32,
+                LOCAL,
+            )?)
+        }
     }
     pub fn consumer() -> Result<Self> {
         unsafe {
@@ -68,7 +91,7 @@ impl Channel {
     // The first word is a writer lease. The second holds the publication tick and slot.
     // Atomic payload words keep retries safe even if a sender exits mid-frame.
     fn words(&self) -> &[AtomicU64] {
-        unsafe { std::slice::from_raw_parts(self.0.Value.cast(), LENGTH / 8) }
+        unsafe { std::slice::from_raw_parts(self.view.Value.cast(), LENGTH / 8) }
     }
     pub fn publish(&self, frame: &[u8]) {
         let words = self.words();
@@ -116,7 +139,8 @@ impl Channel {
 impl Drop for Channel {
     fn drop(&mut self) {
         unsafe {
-            let _ = UnmapViewOfFile(self.0);
+            let _ = UnmapViewOfFile(self.view);
+            let _ = CloseHandle(self.handle);
         }
     }
 }
