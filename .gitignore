@@ -1,0 +1,11 @@
+/windows/target/
+*.exe
+*.dll
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+.env
+.idea/
+.vscode/
