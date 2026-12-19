@@ -25,7 +25,8 @@ final class CameraFeed implements Lantern.Feed {
     private Lens lens;
     private int generation;
     private String ratio = "16:9", status = "Starting";
-    private boolean torch;
+    private boolean torch, flipHorizontal, flipVertical;
+    private int rotation;
     private float zoom = 1;
     private double[] point;
     private byte[] latest;
@@ -104,9 +105,10 @@ final class CameraFeed implements Lantern.Feed {
         }
     }
 
-    private int rotation() {
+    private Transform transform() {
         int screen = activity.getWindowManager().getDefaultDisplay().getRotation()*90;
-        return (360 + lens.degrees + (lens.front ? screen : -screen)) % 360;
+        int degrees = (360 + lens.degrees + (lens.front ? screen : -screen) + rotation) % 360;
+        return new Transform(degrees, flipHorizontal, flipVertical);
     }
 
     private void open() {
@@ -122,7 +124,7 @@ final class CameraFeed implements Lantern.Feed {
                 try (Image image = source.acquireLatestImage()) {
                     if (image == null || SystemClock.elapsedRealtime()-lastFrame < 29) return;
                     lastFrame = SystemClock.elapsedRealtime();
-                    byte[] frame = frames.encode(image, rotation(), ratio);
+                    byte[] frame = frames.encode(image, transform(), ratio);
                     synchronized (CameraFeed.this) { latest = frame; CameraFeed.this.notifyAll(); }
                     status = "Live";
                 } catch (RuntimeException e) { fail(version, "Frame error"); }
@@ -160,12 +162,7 @@ final class CameraFeed implements Lantern.Feed {
     }
 
     private MeteringRectangle focusRect(Rect crop) {
-        double x = point[0], y = point[1], oldX = x;
-        switch (rotation()) {
-            case 90: x = y; y = 1-oldX; break;
-            case 180: x = 1-x; y = 1-y; break;
-            case 270: x = 1-y; y = oldX; break;
-        }
+        double x = point[0], y = point[1];
         int w = lens.size.getWidth(), h = lens.size.getHeight();
         int[] box = Frames.crop(w,h,ratio);
         double scale = Math.min((double)crop.width()/w, (double)crop.height()/h);
@@ -199,6 +196,13 @@ final class CameraFeed implements Lantern.Feed {
         }
     }
 
+    private static boolean flip(JSONObject p, String name, boolean current) throws JSONException {
+        if (!p.has(name)) return current;
+        Object value = p.get(name);
+        if (!(value instanceof Boolean)) throw new JSONException(name + " must be a boolean");
+        return (Boolean)value;
+    }
+
     private String handle(String route, String body) throws Exception {
         if (closed) throw new IllegalStateException("Camera stopped");
         if (route.equals("GET /v1/cameras")) {
@@ -210,7 +214,8 @@ final class CameraFeed implements Lantern.Feed {
             JSONObject p = new JSONObject(body);
             boolean focus = route.equals("POST /v1/focus");
             List<String> keys = focus ? Arrays.asList("x","y") :
-                    Arrays.asList("camera","zoom","torch","aspect","focus");
+                    Arrays.asList("camera","zoom","torch","aspect","focus",
+                                  "rotation","flipHorizontal","flipVertical");
             Iterator<String> fields = p.keys();
             while (fields.hasNext()) if (!keys.contains(fields.next())) throw new Exception("Unknown control");
             Lens next = p.has("camera") ? lenses.get(p.getString("camera")) : lens;
@@ -223,25 +228,44 @@ final class CameraFeed implements Lantern.Feed {
             String aspect = p.has("aspect") ? p.getString("aspect") : ratio;
             if (!Arrays.asList("16:9","4:3","1:1").contains(aspect)) throw new Exception("Unsupported aspect");
             if (p.has("focus") && !"auto".equals(p.getString("focus"))) throw new Exception("Use auto focus");
+            int angle = rotation;
+            if (p.has("rotation")) {
+                Object value = p.get("rotation");
+                if (!(value instanceof Number) || !Arrays.asList(0.0, 90.0, 180.0, 270.0).contains(p.getDouble("rotation")))
+                    throw new JSONException("Rotation must be 0, 90, 180 or 270 degrees");
+                angle = p.getInt("rotation");
+            }
+            boolean horizontal = flip(p, "flipHorizontal", flipHorizontal);
+            boolean vertical = flip(p, "flipVertical", flipVertical);
             double[] target = change || p.has("focus") ? null : point;
             if (focus) {
                 double x = p.getDouble("x"), y = p.getDouble("y");
                 if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) throw new Exception("Invalid focus point");
                 if (!next.af) throw new Exception("Fixed focus camera");
-                target = new double[]{x,y};
+                // Save the point in the original crop so later flips keep the same subject.
+                target = transform().sourcePoint(x, y);
             }
+            boolean captureChanged = light != torch || (float)z != zoom || focus || p.has("focus")
+                    || (!aspect.equals(ratio) && target != null);
+            if (rotation != angle || flipHorizontal != horizontal || flipVertical != vertical || !aspect.equals(ratio)) {
+                synchronized (this) { latest = null; }
+            }
+            rotation = angle;
+            flipHorizontal = horizontal;
+            flipVertical = vertical;
             lens = next;
             torch = light;
             zoom = (float)z;
             ratio = aspect;
             point = target;
             if (change) open();
-            else {
+            else if (captureChanged) {
                 try { apply(); }
                 catch (Exception e) { fail(generation, "Capture failed"); throw e; }
             }
         }
         return new JSONObject().put("camera", lens.id).put("torch", torch).put("zoom", zoom)
+            .put("rotation", rotation).put("flipHorizontal", flipHorizontal).put("flipVertical", flipVertical)
             .put("aspect", ratio).put("focus", point == null ? "auto" : lens.regions ? "point" : "center")
             .put("status", status).toString();
     }
